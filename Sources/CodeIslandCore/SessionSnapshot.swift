@@ -753,11 +753,12 @@ public struct SessionSnapshot: Sendable {
     /// True when a silent "thinking" spell this native app session sits in
     /// should be settled to idle after a short wait: these apps write their
     /// transcripts as they go, so silence means the turn is over. Claude Code
-    /// Desktop is the exception: it fires the CLI's Stop hook, and the model
-    /// can think for minutes without writing a line, so a short wait would
-    /// call a turn done that is still running.
+    /// Desktop and Google Antigravity are the exceptions: both fire an explicit
+    /// Stop hook when a turn ends, and their reasoning models can think for
+    /// minutes without writing a line, so a short wait would call a turn done
+    /// that is still running.
     public var settlesSilentThinkingQuickly: Bool {
-        isNativeAppMode && source != "claude"
+        isNativeAppMode && source != "claude" && source != "google-antigravity"
     }
 
     /// True when the session runs inside an IDE's integrated terminal.
@@ -1201,6 +1202,40 @@ public func reduceEvent(
                 sessions[sessionId]?.recentMessages.removeLast()
             }
             sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: true, text: prompt))
+        }
+    case "PreInvocation":
+        // Google Antigravity fires PreInvocation before every model call,
+        // including the start of a new turn before any tool runs. Move an idle
+        // card back into .processing without ringing UserPromptSubmit on every
+        // step of a multi-tool loop, and capture lastUserInput without
+        // duplicating the prompt across invocations within the same turn.
+        let wasIdle = sessions[sessionId]?.status == .idle
+        sessions[sessionId]?.interrupted = false
+        sessions[sessionId]?.lastTurnFailed = false
+        sessions[sessionId]?.taskRoundEnded = false
+        if !isWaiting {
+            sessions[sessionId]?.status = .processing
+            sessions[sessionId]?.currentTool = nil
+            sessions[sessionId]?.toolDescription = nil
+        }
+        if let prompt = firstStringFromEvent(
+            event,
+            keys: ["lastUserInput", "prompt", "user_prompt", "userPrompt", "user_message"],
+            includeNested: true
+        ) {
+            let isNewPrompt = prompt != sessions[sessionId]?.lastUserPrompt
+            if wasIdle || isNewPrompt {
+                sessions[sessionId]?.lastUserPrompt = prompt
+                let alreadyLastUser = sessions[sessionId]?.recentMessages.last.map {
+                    $0.isUser && $0.text == prompt
+                } ?? false
+                if !alreadyLastUser {
+                    if sessions[sessionId]?.recentMessages.last?.isUser == true {
+                        sessions[sessionId]?.recentMessages.removeLast()
+                    }
+                    sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: true, text: prompt))
+                }
+            }
         }
     case "PreToolUse":
         if !isWaiting {
@@ -2015,9 +2050,10 @@ private func stringFromHookJSONValue(_ value: Any?) -> String? {
     return joined.isEmpty ? nil : joined
 }
 
-/// The model a hook names: top-level `model`, or Hermes's `extra.model`.
+/// The model a hook names: top-level `model` / `modelName` (Antigravity), or Hermes's `extra.model`.
 private func hookReportedModel(_ event: HookEvent) -> String? {
     if let model = event.rawJSON["model"] as? String, !model.isEmpty { return model }
+    if let model = event.rawJSON["modelName"] as? String, !model.isEmpty { return model }
     return HermesHookPayload.model(in: event.rawJSON)
 }
 

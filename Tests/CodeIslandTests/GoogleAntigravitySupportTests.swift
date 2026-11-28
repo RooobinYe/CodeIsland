@@ -45,9 +45,10 @@ final class GoogleAntigravitySupportTests: XCTestCase {
     // MARK: - EventNormalizer (Antigravity uses Claude-style PascalCase)
 
     func testAntigravityEventNamesPassThroughNormalizerUnchanged() {
-        // Antigravity hooks.json uses PreToolUse/PostToolUse/Stop — already internal
-        // names — so they must survive normalize() verbatim (NOT the Gemini
-        // Before/After mapping, which targets settings.json, not hooks.json).
+        // Antigravity hooks.json uses PreInvocation/PreToolUse/PostToolUse/Stop —
+        // already internal names — so they must survive normalize() verbatim (NOT
+        // the Gemini Before/After mapping, which targets settings.json, not hooks.json).
+        XCTAssertEqual(EventNormalizer.normalize("PreInvocation"), "PreInvocation")
         XCTAssertEqual(EventNormalizer.normalize("PreToolUse"), "PreToolUse")
         XCTAssertEqual(EventNormalizer.normalize("PostToolUse"), "PostToolUse")
         XCTAssertEqual(EventNormalizer.normalize("Stop"), "Stop")
@@ -69,7 +70,7 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     func testAntigravityDefaultEventsAreClaudeStylePascalCase() {
         let names = ConfigInstaller.defaultEvents(for: .antigravityNamed).map { $0.0 }
-        XCTAssertEqual(names, ["PreToolUse", "PostToolUse", "Stop"])
+        XCTAssertEqual(names, ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"])
     }
 
     // MARK: - Named-config writer (~/.gemini/config/hooks.json shape)
@@ -118,15 +119,100 @@ final class GoogleAntigravitySupportTests: XCTestCase {
             XCTAssertTrue(command.contains("--event \(event)"))
         }
 
-        let stopEntries = try XCTUnwrap(wrapper["Stop"] as? [[String: Any]], "missing event Stop")
-        let stopEntry = try XCTUnwrap(stopEntries.first)
-        XCTAssertNil(stopEntry["hooks"], "Stop takes a direct handler, not a hooks array")
-        XCTAssertNil(stopEntry["matcher"], "Stop ignores matcher; we must not emit one")
-        XCTAssertEqual(stopEntry["type"] as? String, "command")
-        XCTAssertNotNil(stopEntry["timeout"])
-        let stopCommand = try XCTUnwrap(stopEntry["command"] as? String)
-        XCTAssertTrue(stopCommand.contains("codeisland-bridge --source google-antigravity"))
-        XCTAssertTrue(stopCommand.contains("--event Stop"))
+        for modelEvent in ["PreInvocation", "Stop"] {
+            let entries = try XCTUnwrap(wrapper[modelEvent] as? [[String: Any]], "missing event \(modelEvent)")
+            let entry = try XCTUnwrap(entries.first)
+            XCTAssertNil(entry["hooks"], "\(modelEvent) takes a direct handler, not a hooks array")
+            XCTAssertNil(entry["matcher"], "\(modelEvent) ignores matcher; we must not emit one")
+            XCTAssertEqual(entry["type"] as? String, "command")
+            XCTAssertNotNil(entry["timeout"])
+            let command = try XCTUnwrap(entry["command"] as? String)
+            XCTAssertTrue(command.contains("codeisland-bridge --source google-antigravity"))
+            XCTAssertTrue(command.contains("--event \(modelEvent)"))
+        }
+    }
+
+    func testLegacyThreeEventAntigravityInstallIsUpgradedToIncludePreInvocation() {
+        let bridge = "\(NSHomeDirectory())/.codeisland/codeisland-bridge --source google-antigravity"
+        let legacyThree: [String: Any] = [
+            "PreToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PreToolUse", "timeout": 30]]]],
+            "PostToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PostToolUse", "timeout": 5]]]],
+            "Stop": [["type": "command", "command": "\(bridge) --event Stop", "timeout": 5]],
+        ]
+        XCTAssertTrue(ConfigInstaller.isLegacyAntigravityHookSetWithoutPreInvocation(legacyThree))
+
+        var upgraded = legacyThree
+        upgraded["PreInvocation"] = [["type": "command", "command": "\(bridge) --event PreInvocation", "timeout": 5]]
+        XCTAssertFalse(ConfigInstaller.isLegacyAntigravityHookSetWithoutPreInvocation(upgraded))
+
+        // Hand-pruned subset (e.g. user deleted Stop) must stay preserved (#182).
+        let handPruned: [String: Any] = [
+            "PreToolUse": legacyThree["PreToolUse"]!,
+        ]
+        XCTAssertFalse(ConfigInstaller.isLegacyAntigravityHookSetWithoutPreInvocation(handPruned))
+    }
+
+    // MARK: - Silent thinking timeouts & PreInvocation turn start
+
+    func testGoogleAntigravityNativeAppDoesNotSettleSilentThinkingQuickly() {
+        var agy = SessionSnapshot()
+        agy.source = "google-antigravity"
+        agy.termBundleId = "com.google.antigravity"
+        XCTAssertTrue(agy.isNativeAppMode)
+        XCTAssertFalse(agy.settlesSilentThinkingQuickly)
+        XCTAssertEqual(AppState.silentThinkingTimeout(for: agy, hasMonitor: true), AppState.longThinkingSourceTimeout)
+        XCTAssertEqual(AppState.silentThinkingTimeout(for: agy, hasMonitor: false), AppState.longThinkingSourceTimeout)
+        XCTAssertGreaterThan(AppState.silentThinkingTimeout(for: agy, hasMonitor: true), 300)
+
+        var codex = SessionSnapshot()
+        codex.source = "codex"
+        codex.termBundleId = "com.openai.codex"
+        XCTAssertEqual(AppState.silentThinkingTimeout(for: codex, hasMonitor: true), AppState.nativeAppThinkingTimeout)
+
+        var claude = SessionSnapshot()
+        claude.source = "claude"
+        claude.termBundleId = "com.anthropic.claudefordesktop"
+        XCTAssertEqual(AppState.silentThinkingTimeout(for: claude, hasMonitor: true), AppState.monitoredThinkingTimeout)
+    }
+
+    func testAntigravityPreInvocationResumesIdleSessionWithoutDuplicatingPrompt() throws {
+        var session = SessionSnapshot()
+        session.source = "google-antigravity"
+        session.status = .idle
+        session.lastUserPrompt = "First question"
+        session.recentMessages = [
+            ChatMessage(isUser: true, text: "First question"),
+            ChatMessage(isUser: false, text: "First answer"),
+        ]
+        var sessions = ["agy-preinv": session]
+
+        // Start of turn 2 before any tool call: card moves from .idle -> .processing.
+        let turn2Start = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PreInvocation",
+            "_source": "google-antigravity",
+            "session_id": "agy-preinv",
+            "invocationNum": 0,
+            "modelName": "gemini-4-neon-high",
+            "lastUserInput": "Second question",
+        ])))
+        _ = reduceEvent(sessions: &sessions, event: turn2Start, maxHistory: 10)
+        XCTAssertEqual(sessions["agy-preinv"]?.status, .processing)
+        XCTAssertEqual(sessions["agy-preinv"]?.model, "gemini-4-neon-high")
+        XCTAssertEqual(sessions["agy-preinv"]?.lastUserPrompt, "Second question")
+        XCTAssertEqual(sessions["agy-preinv"]?.recentMessages.filter(\.isUser).map(\.text), ["First question", "Second question"])
+
+        // Second model call within the same turn (after a tool): stays .processing, no duplicate prompt.
+        let turn2Step2 = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PreInvocation",
+            "_source": "google-antigravity",
+            "session_id": "agy-preinv",
+            "invocationNum": 1,
+            "modelName": "gemini-4-neon-high",
+            "lastUserInput": "Second question",
+        ])))
+        _ = reduceEvent(sessions: &sessions, event: turn2Step2, maxHistory: 10)
+        XCTAssertEqual(sessions["agy-preinv"]?.status, .processing)
+        XCTAssertEqual(sessions["agy-preinv"]?.recentMessages.filter(\.isUser).map(\.text), ["First question", "Second question"])
     }
 
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read

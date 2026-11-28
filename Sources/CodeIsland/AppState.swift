@@ -395,6 +395,28 @@ final class AppState {
         return !livesWithItsProcess && idleMinutes >= defaultStaleIdleMinutes
     }
 
+    /// Default silent-thinking safety net (seconds) for monitored sessions.
+    nonisolated static let monitoredThinkingTimeout: TimeInterval = 300
+    /// Fast silent-thinking settle (seconds) for native apps that stream
+    /// transcripts as they go.
+    nonisolated static let nativeAppThinkingTimeout: TimeInterval = 30
+    /// Generous silent-thinking safety net (seconds) for providers like Google
+    /// Antigravity whose reasoning models can silently think for 5+ minutes
+    /// between tool calls and always emit an explicit `Stop` hook when a turn ends.
+    nonisolated static let longThinkingSourceTimeout: TimeInterval = 1800
+
+    /// How long a session with no live tool or description may sit in silent
+    /// `.processing` before the idle sweep resets it to `.idle`.
+    nonisolated static func silentThinkingTimeout(for session: SessionSnapshot, hasMonitor: Bool) -> TimeInterval {
+        if hasMonitor && session.settlesSilentThinkingQuickly {
+            return nativeAppThinkingTimeout
+        }
+        if session.source == "google-antigravity" {
+            return longThinkingSourceTimeout
+        }
+        return monitoredThinkingTimeout
+    }
+
     nonisolated static func isDaemonBackedSource(_ source: String?) -> Bool {
         guard let normalized = SessionSnapshot.normalizedSupportedSource(source) else { return false }
         return daemonBackedSources.contains(normalized)
@@ -457,7 +479,10 @@ final class AppState {
             let threshold: TimeInterval
             switch session.status {
             case .waitingApproval, .waitingQuestion: threshold = 300
-            default: threshold = session.currentTool != nil ? 180 : 300
+            default:
+                threshold = session.currentTool != nil
+                    ? 180
+                    : Self.silentThinkingTimeout(for: session, hasMonitor: false)
             }
             if elapsed > threshold {
                 sessions[key]?.status = .idle
@@ -471,8 +496,6 @@ final class AppState {
         // can leave the UI stuck in bare "thinking" forever after an interrupt. If we've had no
         // follow-up hook activity for a long time and there isn't even a live tool/description,
         // reset that silent processing state back to idle.
-        let monitoredThinkingTimeout: TimeInterval = 300
-        let nativeAppThinkingTimeout: TimeInterval = 30
         let codexTerminalTurnSettleTime: TimeInterval = 3
         for (key, session) in sessions
             where session.status == .processing
@@ -496,14 +519,7 @@ final class AppState {
                 sessions[key]?.status = .idle
                 continue
             }
-            // Native apps write transcripts synchronously — if the transcript check above
-            // didn't find a stop marker after 30s, the session is almost certainly idle.
-            // Not Claude Desktop: it ends turns with Stop and can think silently for minutes.
-            if session.settlesSilentThinkingQuickly, elapsed > nativeAppThinkingTimeout {
-                sessions[key]?.status = .idle
-                continue
-            }
-            if elapsed > monitoredThinkingTimeout {
+            if elapsed > Self.silentThinkingTimeout(for: session, hasMonitor: true) {
                 sessions[key]?.status = .idle
             }
         }

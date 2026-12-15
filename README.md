@@ -244,7 +244,7 @@ dsh plugin --profile <profile> add github:cdxiaodong/dsh-island
 
 <br>
 
-Antigravity's `PreToolUse` hook can refuse a tool call but can't approve one, so the island *observes* Antigravity: it shows the running tool and hands every decision straight back to Antigravity's own permission prompt, so your grants and "Always Allow" keep working.
+Antigravity's `PreToolUse` hook enforces `Deny > Ask > Allow` with no observe-only/abstain decision, so registering `PreToolUse` would either override Turbo / auto-allow modes (with `ask`) or bypass native prompts (with `allow`). CodeIsland therefore installs only `PreInvocation`, `PostToolUse`, and `Stop` for Google Antigravity, leaving tool permissions completely untouched while tracking turns and completed tools.
 
 </details>
 

@@ -244,7 +244,7 @@ dsh plugin --profile <profile> add github:cdxiaodong/dsh-island
 
 <br>
 
-Antigravity 的 `PreToolUse` hook 只能拒绝工具调用、不能批准，所以刘海对 Antigravity 只做**观察**：显示正在运行的工具，每一次决定都交还给 Antigravity 自己的权限弹窗，你设置的授权和「始终允许」照常生效。
+Antigravity 的 `PreToolUse` hook 遵循 `Deny > Ask > Allow` 且没有「仅观察/弃权」的返回值：返回 `ask` 会覆盖 Turbo 和自动放行策略，返回 `allow` 又会绕过原生审批。因此 CodeIsland 仅为 Google Antigravity 注册 `PreInvocation`、`PostToolUse` 和 `Stop`，不介入工具权限判定，同时继续追踪回合状态和已完成的工具记录。
 
 </details>
 

@@ -1244,8 +1244,8 @@ public func reduceEvent(
             sessions[sessionId]?.toolDescription = event.toolDescription
         }
     case "PostToolUse":
-        if let tool = sessions[sessionId]?.currentTool {
-            let desc = sessions[sessionId]?.toolDescription
+        if let tool = sessions[sessionId]?.currentTool ?? event.activityLabel {
+            let desc = sessions[sessionId]?.toolDescription ?? event.toolDescription
             sessions[sessionId]?.recordTool(tool, description: desc, success: true, agentType: nil, maxHistory: maxHistory)
         }
         if !isWaiting {
@@ -1254,8 +1254,8 @@ public func reduceEvent(
             sessions[sessionId]?.toolDescription = nil
         }
     case "PostToolUseFailure":
-        if let tool = sessions[sessionId]?.currentTool {
-            let desc = sessions[sessionId]?.toolDescription
+        if let tool = sessions[sessionId]?.currentTool ?? event.activityLabel {
+            let desc = sessions[sessionId]?.toolDescription ?? event.toolDescription
             sessions[sessionId]?.recordTool(tool, description: desc, success: false, agentType: nil, maxHistory: maxHistory)
         }
         if !isWaiting {

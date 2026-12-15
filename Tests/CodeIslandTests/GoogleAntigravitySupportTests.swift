@@ -70,7 +70,8 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     func testAntigravityDefaultEventsAreClaudeStylePascalCase() {
         let names = ConfigInstaller.defaultEvents(for: .antigravityNamed).map { $0.0 }
-        XCTAssertEqual(names, ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"])
+        XCTAssertEqual(names, ["PreInvocation", "PostToolUse", "Stop"])
+        XCTAssertFalse(names.contains("PreToolUse"))
     }
 
     // MARK: - Named-config writer (~/.gemini/config/hooks.json shape)
@@ -105,19 +106,21 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         // (Stop / Pre|PostInvocation) are a DIRECT handler list. Antigravity
         // silently ignores a model event wrapped in `hooks`, which is how every
         // session ended up stuck on "thinking" — Stop never fired (#297).
-        for event in ["PreToolUse", "PostToolUse"] {
-            let entries = try XCTUnwrap(wrapper[event] as? [[String: Any]], "missing event \(event)")
-            let entry = try XCTUnwrap(entries.first)
-            XCTAssertEqual(entry["matcher"] as? String, "*")
-            let hookList = try XCTUnwrap(entry["hooks"] as? [[String: Any]])
-            let hook = try XCTUnwrap(hookList.first)
-            XCTAssertEqual(hook["type"] as? String, "command")
-            XCTAssertNotNil(hook["timeout"])
-            let command = try XCTUnwrap(hook["command"] as? String)
-            // stdin lacks hook_event_name, so the command MUST carry --event.
-            XCTAssertTrue(command.contains("codeisland-bridge --source google-antigravity"))
-            XCTAssertTrue(command.contains("--event \(event)"))
-        }
+        // PreToolUse is intentionally omitted so we never override Antigravity's
+        // native permission policies (such as Turbo mode).
+        XCTAssertNil(wrapper["PreToolUse"], "Antigravity must NOT register PreToolUse")
+
+        let postEntries = try XCTUnwrap(wrapper["PostToolUse"] as? [[String: Any]], "missing event PostToolUse")
+        let postEntry = try XCTUnwrap(postEntries.first)
+        XCTAssertEqual(postEntry["matcher"] as? String, "*")
+        let hookList = try XCTUnwrap(postEntry["hooks"] as? [[String: Any]])
+        let hook = try XCTUnwrap(hookList.first)
+        XCTAssertEqual(hook["type"] as? String, "command")
+        XCTAssertNotNil(hook["timeout"])
+        let postCommand = try XCTUnwrap(hook["command"] as? String)
+        // stdin lacks hook_event_name, so the command MUST carry --event.
+        XCTAssertTrue(postCommand.contains("codeisland-bridge --source google-antigravity"))
+        XCTAssertTrue(postCommand.contains("--event PostToolUse"))
 
         for modelEvent in ["PreInvocation", "Stop"] {
             let entries = try XCTUnwrap(wrapper[modelEvent] as? [[String: Any]], "missing event \(modelEvent)")
@@ -318,14 +321,102 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         XCTAssertNil(appState.sessions[sessionId]?.currentTool)
     }
 
-    /// The hook no longer waits on the island, and a PreToolUse hook Antigravity
-    /// has to kill counts as a denial — no day-long ceiling.
-    func testAntigravityPreToolUseTimeoutIsNotABlockingCeiling() throws {
-        let preToolUse = try XCTUnwrap(
-            ConfigInstaller.defaultEvents(for: .antigravityNamed).first { $0.0 == "PreToolUse" }
+    /// Existing installs with a CodeIsland PreToolUse entry must be flagged as
+    /// needing repair and cleaned up on sync, while preserving any third-party
+    /// PreToolUse hook the user configured themselves.
+    func testAntigravitySyncRemovesLegacyPreToolUseAndPreservesForeignPreToolUse() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let configPath = tempDir.appendingPathComponent("hooks.json").path
+        let bridge = "\(NSHomeDirectory())/.codeisland/codeisland-bridge --source google-antigravity"
+        let cli = CLIConfig(
+            name: "Google Antigravity",
+            source: "google-antigravity",
+            configPath: configPath,
+            configKey: "codeisland",
+            format: .antigravityNamed,
+            events: ConfigInstaller.defaultEvents(for: .antigravityNamed)
         )
-        XCTAssertLessThanOrEqual(preToolUse.1, 30)
-        XCTAssertGreaterThanOrEqual(preToolUse.1, 10, "must outlast the bridge's own ~9s self-deadline")
+
+        // Case 1: Only CodeIsland's PreToolUse exists alongside current events.
+        let legacyConfig: [String: Any] = [
+            "codeisland": [
+                "PreInvocation": [["type": "command", "command": "\(bridge) --event PreInvocation", "timeout": 5]],
+                "PreToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PreToolUse", "timeout": 30]]]],
+                "PostToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PostToolUse", "timeout": 5]]]],
+                "Stop": [["type": "command", "command": "\(bridge) --event Stop", "timeout": 5]],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: legacyConfig, options: [.prettyPrinted])
+            .write(to: URL(fileURLWithPath: configPath))
+
+        XCTAssertTrue(ConfigInstaller.hasLegacyAntigravityPreToolUse(try XCTUnwrap(legacyConfig["codeisland"] as? [String: Any])))
+        XCTAssertFalse(ConfigInstaller.isHooksInstalled(for: cli, fm: fm), "legacy PreToolUse must trigger repair")
+
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        XCTAssertTrue(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+
+        let cleanedRoot = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try XCTUnwrap(fm.contents(atPath: configPath))) as? [String: Any]
+        )
+        let cleanedWrapper = try XCTUnwrap(cleanedRoot["codeisland"] as? [String: Any])
+        XCTAssertNil(cleanedWrapper["PreToolUse"], "CodeIsland PreToolUse key should be removed completely")
+        XCTAssertNotNil(cleanedWrapper["PreInvocation"])
+        XCTAssertNotNil(cleanedWrapper["PostToolUse"])
+        XCTAssertNotNil(cleanedWrapper["Stop"])
+
+        // Case 2: Both CodeIsland's and a user-defined foreign PreToolUse exist.
+        let mixedConfig: [String: Any] = [
+            "codeisland": [
+                "PreInvocation": [["type": "command", "command": "\(bridge) --event PreInvocation", "timeout": 5]],
+                "PreToolUse": [
+                    ["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PreToolUse", "timeout": 30]]],
+                    ["matcher": "run_command", "hooks": [["type": "command", "command": "/usr/local/bin/my-guard", "timeout": 10]]],
+                ],
+                "PostToolUse": [["matcher": "*", "hooks": [["type": "command", "command": "\(bridge) --event PostToolUse", "timeout": 5]]]],
+                "Stop": [["type": "command", "command": "\(bridge) --event Stop", "timeout": 5]],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: mixedConfig, options: [.prettyPrinted])
+            .write(to: URL(fileURLWithPath: configPath))
+
+        XCTAssertFalse(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        XCTAssertTrue(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+
+        let mixedRoot = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try XCTUnwrap(fm.contents(atPath: configPath))) as? [String: Any]
+        )
+        let mixedWrapper = try XCTUnwrap(mixedRoot["codeisland"] as? [String: Any])
+        let remainingPre = try XCTUnwrap(mixedWrapper["PreToolUse"] as? [[String: Any]])
+        XCTAssertEqual(remainingPre.count, 1)
+        XCTAssertEqual(remainingPre.first?["matcher"] as? String, "run_command")
+        XCTAssertFalse(ConfigInstaller.hasLegacyAntigravityPreToolUse(mixedWrapper))
+    }
+
+    /// Without PreToolUse registered, PostToolUse alone must still record the
+    /// completed tool in session history using the payload's tool info.
+    func testAntigravityPostToolUseRecordsToolHistoryWithoutPreToolUse() throws {
+        var session = SessionSnapshot()
+        session.source = "google-antigravity"
+        session.status = .processing
+        var sessions = ["agy-post-only": session]
+
+        let post = try makeAgyEvent([
+            "hook_event_name": "PostToolUse",
+            "_source": "google-antigravity",
+            "session_id": "agy-post-only",
+        ])
+        _ = reduceEvent(sessions: &sessions, event: post, maxHistory: 10)
+
+        XCTAssertEqual(sessions["agy-post-only"]?.status, .processing)
+        XCTAssertEqual(sessions["agy-post-only"]?.toolHistory.count, 1)
+        XCTAssertEqual(sessions["agy-post-only"]?.toolHistory.first?.tool, "run_command")
+        XCTAssertEqual(sessions["agy-post-only"]?.toolHistory.first?.description, "npm test")
+        XCTAssertEqual(sessions["agy-post-only"]?.toolHistory.first?.success, true)
     }
 
     // MARK: - Bridge stdout (the real binary, never the user's live socket)

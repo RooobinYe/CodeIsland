@@ -71,7 +71,7 @@ struct TerminalActivator {
     /// Bundle IDs of apps that have both APP and CLI modes.
     /// When termBundleId matches, bring that app to front;
     /// otherwise fall through to terminal tab-matching.
-    private static let nativeAppBundles: [String: String] = [
+    static let nativeAppBundles: [String: String] = [
         "com.openai.codex": "Codex",
         "com.todesktop.230313mzl4w4u92": "Cursor",
         "com.trae.app": "Trae",
@@ -85,6 +85,13 @@ struct TerminalActivator {
         "ai.opencode.desktop": "OpenCode",
         "com.workbuddy.workbuddy": "WorkBuddy",
         "com.alipay.dtcoder.ide": "AiWork",
+        // Google Antigravity App / IDE. Deliberately NOT in sourceToNativeAppBundleId:
+        // `agy` CLI sessions also run in plain terminals, and an open Antigravity app
+        // must not steal click-to-jump from a terminal session. The app registers
+        // `antigravity://`, but only for OAuth / plugin marketplace / new-prompt links —
+        // nothing opens an existing conversation by ID — so raise the matching window
+        // by project folder (falling back to app-level activation).
+        "com.google.antigravity": "Antigravity",
         // Xiaomi MiMo desktop, mainland and overseas editions. Like Claude
         // Desktop, deliberately NOT in sourceToNativeAppBundleId: the `mimo`
         // CLI is a separate product, and an open MiMo app must not steal the

@@ -178,6 +178,14 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         XCTAssertEqual(AppState.silentThinkingTimeout(for: claude, hasMonitor: true), AppState.monitoredThinkingTimeout)
     }
 
+    func testGoogleAntigravityBundleRegisteredForNativeWindowActivationOnly() {
+        XCTAssertEqual(TerminalActivator.nativeAppBundles["com.google.antigravity"], "Antigravity")
+        XCTAssertNil(
+            TerminalActivator.sourceToNativeAppBundleId["google-antigravity"],
+            "Terminal agy CLI sessions must not be stolen by an open Antigravity desktop app"
+        )
+    }
+
     func testAntigravityPreInvocationResumesIdleSessionWithoutDuplicatingPrompt() throws {
         var session = SessionSnapshot()
         session.source = "google-antigravity"

@@ -83,11 +83,13 @@ enum SessionCardStatus: Equatable, CaseIterable {
     var label: String { L10n.shared[labelKey] }
 
     /// Chip text and edge-rail colour. Every one reads at ≥ 4.5:1 on the
-    /// card's near-black fill.
+    /// card's near-black fill. Running states stay neutral gray-white so they
+    /// never clash with warm agent mascots (e.g. Claude's terracotta) and leave
+    /// chromatic emphasis for states that need attention or failed.
     var color: Color {
         switch self {
         case .needsYou: return Color(red: 1.0, green: 0.6, blue: 0.2)
-        case .working, .thinking: return Color(red: 0.3, green: 0.85, blue: 0.4)
+        case .working, .thinking: return .white.opacity(0.80)
         case .done: return .white.opacity(0.62)
         case .idle: return .white.opacity(0.55)
         case .stopped: return Color(red: 1.0, green: 0.55, blue: 0.4)
@@ -95,13 +97,13 @@ enum SessionCardStatus: Equatable, CaseIterable {
         }
     }
 
-    /// The rail is quieter than the chip for the resting states, so a list of
-    /// finished sessions doesn't read as a column of alerts.
+    /// Only states that interrupt or need attention draw a leading edge rail;
+    /// normal running and resting cards omit the rail so cards stay clean and
+    /// alerts stand out immediately.
     var railColor: Color {
         switch self {
-        case .done: return .white.opacity(0.28)
-        case .idle: return .white.opacity(0.16)
-        default: return color
+        case .needsYou, .stopped, .error: return color
+        case .working, .thinking, .done, .idle: return .clear
         }
     }
 

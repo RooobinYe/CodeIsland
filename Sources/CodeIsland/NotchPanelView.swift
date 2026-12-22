@@ -453,12 +453,12 @@ private struct CompactRightWing: View {
                     let total = appState.totalSessionCount
                     if active > 0 {
                         Text("\(active)")
-                            .foregroundStyle(Color(red: 0.4, green: 1.0, blue: 0.5))
+                            .foregroundStyle(.white.opacity(0.95))
                         Text("/")
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.white.opacity(0.4))
                     }
                     Text("\(total)")
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.white.opacity(active > 0 ? 0.58 : 0.88))
                 }
                 .font(.system(size: 13, weight: .bold, design: .monospaced))
             }
@@ -2208,11 +2208,11 @@ struct MiniAgentIcon: View {
     ]
 
     var body: some View {
-        let base = active ? Color.green : Color.gray
-        let bright = active ? Color(red: 0.5, green: 1.0, blue: 0.5) : Color(white: 0.7)
-        let dark = active ? Color(red: 0.1, green: 0.5, blue: 0.15) : Color(white: 0.35)
-        let eye = active ? Color.white : Color(white: 0.85)
-        let glow = active ? Color(red: 0.4, green: 1.0, blue: 0.4) : Color(white: 0.6)
+        let base = active ? Color(white: 0.84) : Color(white: 0.42)
+        let bright = active ? Color.white : Color(white: 0.55)
+        let dark = active ? Color(white: 0.52) : Color(white: 0.25)
+        let eye = active ? Color(white: 0.14) : Color(white: 0.18)
+        let glow = active ? Color.white : Color(white: 0.48)
 
         Canvas { ctx, sz in
             let px = sz.width / 7
@@ -2235,7 +2235,7 @@ struct MiniAgentIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: active ? .green.opacity(0.4) : .clear, radius: 2)
+        .shadow(color: active ? .white.opacity(0.35) : .clear, radius: 2)
     }
 }
 

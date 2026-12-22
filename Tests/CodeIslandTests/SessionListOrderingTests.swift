@@ -55,6 +55,15 @@ final class SessionListOrderingTests: XCTestCase {
         }
     }
 
+    func testEdgeRailIsReservedForAttentionAndFailureStates() {
+        for status in [SessionCardStatus.working, .thinking, .done, .idle] {
+            XCTAssertEqual(status.railColor, .clear, "\(status) should not show a leading edge rail")
+        }
+        for status in [SessionCardStatus.needsYou, .stopped, .error] {
+            XCTAssertEqual(status.railColor, status.color, "\(status) should keep its alert edge rail")
+        }
+    }
+
     // MARK: - Ordering
 
     func testNeedsYouFirstThenWorkingThenTheRestByRecentActivity() {

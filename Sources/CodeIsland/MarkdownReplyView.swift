@@ -325,6 +325,7 @@ enum IslandMarkdownInline {
     private static var textCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var mutedTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var truncatingTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
+    private static var mutedTruncatingTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var previewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var mutedPreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var singleLinePreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
@@ -343,8 +344,13 @@ enum IslandMarkdownInline {
     }
 
     /// Single-line text that may be cut with an ellipsis (table cells).
-    static func truncatingText(_ source: String) -> AttributedString {
-        truncatingTextCache.value(for: source) {
+    static func truncatingText(_ source: String, muted: Bool = false) -> AttributedString {
+        if muted {
+            return mutedTruncatingTextCache.value(for: source) {
+                styled(ChatMessageTextFormatter.inlineSpans(source), truncates: true, muted: true)
+            }
+        }
+        return truncatingTextCache.value(for: source) {
             styled(ChatMessageTextFormatter.inlineSpans(source), truncates: true, muted: false)
         }
     }
@@ -510,6 +516,7 @@ struct MarkdownListMarker: Equatable {
 private struct MarkdownListMarkerView: View {
     let marker: MarkdownListMarker
     let fontSize: CGFloat
+    @Environment(\.islandMarkdownMuted) private var isMuted
 
     var body: some View {
         HStack(spacing: 4) {
@@ -521,7 +528,7 @@ private struct MarkdownListMarkerView: View {
             if let checkbox = marker.checkbox {
                 Text(Image(systemName: checkbox == .checked ? "checkmark.square.fill" : "square"))
                     .font(.system(size: fontSize))
-                    .foregroundStyle(checkbox == .checked ? IslandMarkdownStyle.checked : IslandMarkdownStyle.muted)
+                    .foregroundStyle(!isMuted && checkbox == .checked ? IslandMarkdownStyle.checked : IslandMarkdownStyle.muted)
             }
         }
         .fixedSize()
@@ -579,6 +586,7 @@ private struct MarkdownCodeBlockView: View {
     let block: MarkdownCodeBlock
     let fontSize: CGFloat
     @Environment(\.islandMarkdownCapsBlockHeight) private var capsHeight
+    @Environment(\.islandMarkdownMuted) private var isMuted
     @State private var hovering = false
     @State private var copied = false
 
@@ -591,7 +599,7 @@ private struct MarkdownCodeBlockView: View {
             ScrollView(layout.scrollsVertically ? [.horizontal, .vertical] : .horizontal) {
                 Text(layout.text)
                     .font(IslandMarkdownStyle.font(codeSize))
-                    .foregroundStyle(IslandMarkdownStyle.body)
+                    .foregroundStyle(isMuted ? IslandMarkdownStyle.muted : IslandMarkdownStyle.body)
                     .fixedSize()
                     .padding(Self.padding)
             }
@@ -677,7 +685,7 @@ struct MarkdownTableModel {
     let bodyRowCount: Int
     let hiddenRows: Int
 
-    init(table: MarkdownTable, tooltipThreshold: Int) {
+    init(table: MarkdownTable, tooltipThreshold: Int, muted: Bool = false) {
         let rows = Array(table.rows.prefix(Self.renderedRows))
         let allRows = [table.header] + rows
         let columns = table.columnCount
@@ -685,7 +693,7 @@ struct MarkdownTableModel {
         cells.reserveCapacity(allRows.count * columns)
         for (rowIndex, row) in allRows.enumerated() {
             for (column, source) in row.enumerated() {
-                let text = IslandMarkdownInline.truncatingText(source)
+                let text = IslandMarkdownInline.truncatingText(source, muted: muted)
                 let plain = String(text.characters)
                 cells.append(MarkdownTableCell(
                     id: rowIndex * columns + column,
@@ -726,6 +734,7 @@ private struct MarkdownTableView: View {
     let table: MarkdownTable
     let fontSize: CGFloat
     @Environment(\.islandMarkdownCapsBlockHeight) private var capsHeight
+    @Environment(\.islandMarkdownMuted) private var isMuted
 
     private var cellSize: CGFloat { IslandMarkdownStyle.denseSize(fontSize) }
     /// About 24 characters: wide enough for a file path or a short phrase,
@@ -733,7 +742,7 @@ private struct MarkdownTableView: View {
     private var maxColumnWidth: CGFloat { (cellSize * 0.6 * 24).rounded() + TableMetrics.cellPadding * 2 }
 
     var body: some View {
-        let model = MarkdownTableModel(table: table, tooltipThreshold: TableMetrics.tooltipThreshold)
+        let model = MarkdownTableModel(table: table, tooltipThreshold: TableMetrics.tooltipThreshold, muted: isMuted)
         let scrollsVertically = capsHeight && model.bodyRowCount > MarkdownTableModel.visibleRows
         VStack(alignment: .leading, spacing: 3) {
             ScrollView(scrollsVertically ? [.horizontal, .vertical] : .horizontal) {
@@ -765,11 +774,12 @@ private struct MarkdownTableView: View {
 private struct MarkdownTableCellView: View {
     let cell: MarkdownTableCell
     let fontSize: CGFloat
+    @Environment(\.islandMarkdownMuted) private var isMuted
 
     var body: some View {
         Text(cell.text)
             .font(IslandMarkdownStyle.font(fontSize, weight: cell.isHeader ? .semibold : .regular))
-            .foregroundStyle(cell.isHeader ? IslandMarkdownStyle.strong : IslandMarkdownStyle.body)
+            .foregroundStyle(isMuted ? IslandMarkdownStyle.muted : (cell.isHeader ? IslandMarkdownStyle.strong : IslandMarkdownStyle.body))
             .lineLimit(1)
             .truncationMode(.tail)
             .padding(.horizontal, TableMetrics.cellPadding)

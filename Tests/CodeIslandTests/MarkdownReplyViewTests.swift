@@ -255,4 +255,23 @@ final class MarkdownReplyViewTests: XCTestCase {
             XCTAssertTrue(preview.hasSuffix("2*3*4 = 24 — see __init__.py and ~/code/a~b~c"), preview)
         }
     }
+
+    func testMutedTablesAndTruncatingInlineCodeUseMutedForeground() {
+        let table = MarkdownTable(
+            header: ["File", "Command"],
+            alignments: [.leading, .leading],
+            rows: [["`auth.ts`", "run `swift test`"]]
+        )
+        let active = MarkdownTableModel(table: table, tooltipThreshold: 20, muted: false)
+        let muted = MarkdownTableModel(table: table, tooltipThreshold: 20, muted: true)
+
+        let activeCodeRun = active.cells[2].text.runs.first { String(active.cells[2].text[$0.range].characters) == "auth.ts" }
+        let mutedCodeRun = muted.cells[2].text.runs.first { String(muted.cells[2].text[$0.range].characters) == "auth.ts" }
+        XCTAssertEqual(activeCodeRun?.swiftUI.foregroundColor, IslandMarkdownStyle.inlineCode)
+        XCTAssertEqual(mutedCodeRun?.swiftUI.foregroundColor, IslandMarkdownStyle.muted)
+
+        let mutedTruncating = IslandMarkdownInline.truncatingText("run `make` now", muted: true)
+        let makeRun = mutedTruncating.runs.first { String(mutedTruncating[$0.range].characters) == "make" }
+        XCTAssertEqual(makeRun?.swiftUI.foregroundColor, IslandMarkdownStyle.muted)
+    }
 }

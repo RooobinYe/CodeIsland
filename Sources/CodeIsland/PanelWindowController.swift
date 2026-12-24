@@ -246,6 +246,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         panel.isFloatingPanel = true
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.acceptsMouseMovedEvents = true
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
         panel.backgroundColor = .clear

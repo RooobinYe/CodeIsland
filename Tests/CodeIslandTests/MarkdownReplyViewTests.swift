@@ -243,6 +243,9 @@ final class MarkdownReplyViewTests: XCTestCase {
         XCTAssertEqual(String(preview.characters), "npm test")
         XCTAssertTrue(preview.runs.allSatisfy { $0.swiftUI.backgroundColor == nil })
         XCTAssertTrue(preview.runs.contains { $0.swiftUI.foregroundColor == IslandMarkdownStyle.inlineCode })
+
+        let muted = IslandMarkdownInline.preview("```sh\nnpm test\n```", singleLine: true, muted: true)
+        XCTAssertTrue(muted.runs.contains { $0.swiftUI.foregroundColor == IslandMarkdownStyle.muted })
     }
 
     func testCappedPreviewsKeepLiteralAsterisksUnderscoresAndTildes() {

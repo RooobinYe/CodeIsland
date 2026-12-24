@@ -64,6 +64,16 @@ final class SessionListOrderingTests: XCTestCase {
         }
     }
 
+    func testActiveAndRestingStatusesUseAppleSemanticHierarchy() {
+        XCTAssertEqual(SessionCardStatus.working.color, .primary)
+        XCTAssertEqual(SessionCardStatus.thinking.color, .primary)
+        XCTAssertEqual(SessionCardStatus.done.color, .secondary)
+        XCTAssertEqual(SessionCardStatus.idle.color, .secondary)
+        XCTAssertEqual(SessionCardStatus.needsYou.color, .orange)
+        XCTAssertEqual(SessionCardStatus.stopped.color, .yellow)
+        XCTAssertEqual(SessionCardStatus.error.color, .red)
+    }
+
     // MARK: - Ordering
 
     func testNeedsYouFirstThenWorkingThenTheRestByRecentActivity() {

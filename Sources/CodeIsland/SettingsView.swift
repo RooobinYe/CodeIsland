@@ -1324,14 +1324,15 @@ private struct AppearancePreview: View {
         }
         .background(
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color(white: 0.05))
+                RoundedRectangle(cornerRadius: IslandGeometry.rowCornerRadius, style: .continuous)
+                    .fill(.black)
                 Rectangle()
                     .fill(status.railColor)
                     .frame(width: 3)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: IslandGeometry.rowCornerRadius, style: .continuous))
         )
+        .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.25), value: fontSize)
         .animation(.easeInOut(duration: 0.25), value: lineLimit)
         .animation(.easeInOut(duration: 0.25), value: showDetails)
@@ -1360,14 +1361,14 @@ private struct AppearancePreview: View {
                     SessionStatusChip(status: status, fontSize: SessionStatusChip.fontSize(content: fs))
                     Text("my-project")
                         .font(.system(size: fs + 2, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(.primary)
                     Spacer()
                     Text("3m")
                         .font(.system(size: max(9, fs - 1.5), weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(.white.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: .tertiarySystemFill)))
                 }
 
                 // Chat
@@ -1407,7 +1408,7 @@ private struct AppearancePreview: View {
                 .frame(width: 22)
             Text("my-project")
                 .font(.system(size: fs, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             Text(status.label)
                 .font(.system(size: CompactSessionRowMetrics.statusFontSize(fs), weight: .bold, design: .monospaced))
@@ -1426,7 +1427,7 @@ private struct AppearancePreview: View {
             SessionToolChip(tool: "Edit", color: status.color, fontSize: fs)
             Text("src/auth.ts")
                 .font(.system(size: fs, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
     }

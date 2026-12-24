@@ -195,3 +195,14 @@ final class NotchWidthScaleTests: XCTestCase {
     }
 
 }
+
+final class IslandGeometryTests: XCTestCase {
+    func testRowCornerRadiusIsStrictlyConcentricWithOuterShell() {
+        XCTAssertEqual(
+            IslandGeometry.rowCornerRadius,
+            IslandGeometry.expandedCornerRadius - IslandGeometry.listInset
+        )
+        XCTAssertGreaterThan(IslandGeometry.rowCornerRadius, 0)
+        XCTAssertEqual(CompactSessionRowMetrics.spacing, 0)
+    }
+}

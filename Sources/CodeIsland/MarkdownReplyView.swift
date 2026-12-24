@@ -20,14 +20,15 @@ struct AssistantReplyText: View {
     let fontSize: CGFloat
     let lineLimit: Int?
     var isCompletionReply = false
+    @Environment(\.islandMarkdownMuted) private var isMuted
 
     var body: some View {
         if isCompletionReply {
             CompletionReplyView(text: text, fontSize: fontSize)
         } else if let lineLimit {
-            Text(IslandMarkdownInline.preview(text, singleLine: lineLimit == 1))
+            Text(IslandMarkdownInline.preview(text, singleLine: lineLimit == 1, muted: isMuted))
                 .font(IslandMarkdownStyle.font(fontSize))
-                .foregroundStyle(IslandMarkdownStyle.body)
+                .foregroundStyle(isMuted ? IslandMarkdownStyle.muted : IslandMarkdownStyle.body)
                 .lineLimit(lineLimit)
                 .truncationMode(.tail)
         } else {
@@ -242,6 +243,10 @@ private struct CapsBlockHeightKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct MutedTextKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Whether long code blocks and tables scroll inside their own capped
     /// height. Off inside a view that already scrolls the whole reply.
@@ -249,28 +254,35 @@ extension EnvironmentValues {
         get { self[CapsBlockHeightKey.self] }
         set { self[CapsBlockHeightKey.self] = newValue }
     }
+
+    /// Steps prose down to `.secondary` inside blockquotes without layering
+    /// arbitrary view opacity.
+    var islandMarkdownMuted: Bool {
+        get { self[MutedTextKey.self] }
+        set { self[MutedTextKey.self] = newValue }
+    }
 }
 
 // MARK: - Style
 
-/// Markdown on the island's black surface. Extends the palette the session
-/// cards already use — white at graded opacities plus the green accent —
-/// instead of the system's light-mode-first Markdown colours.
+/// Markdown on the island's dark surface using macOS semantic colours and
+/// system fills so text contrast and Increase Contrast accessibility work
+/// natively.
 enum IslandMarkdownStyle {
-    static let body = Color.white.opacity(0.85)
-    static let strong = Color.white.opacity(0.95)
-    static let muted = Color.white.opacity(0.5)
-    static let ordinal = Color.white.opacity(0.55)
-    static let hairline = Color.white.opacity(0.14)
-    static let quoteBar = Color.white.opacity(0.25)
-    static let codeSurface = Color.white.opacity(0.06)
-    static let headerSurface = Color.white.opacity(0.08)
-    static let stripeSurface = Color.white.opacity(0.03)
+    static let body = Color.primary
+    static let strong = Color.primary
+    static let muted = Color.secondary
+    static let ordinal = Color.secondary
+    static let hairline = Color(nsColor: .separatorColor)
+    static let quoteBar = Color(nsColor: .tertiaryLabelColor)
+    static let codeSurface = Color(nsColor: .tertiarySystemFill)
+    static let headerSurface = Color(nsColor: .secondarySystemFill)
+    static let stripeSurface = Color(nsColor: .quaternarySystemFill)
     /// Opaque, so a code line scrolled under the language tag doesn't show through.
-    static let badgeSurface = Color(white: 0.13)
-    static let inlineCode = Color(red: 0.96, green: 0.74, blue: 0.54)
-    static let inlineCodeSurface = Color.white.opacity(0.08)
-    static let checked = Color(red: 0.3, green: 0.85, blue: 0.4)
+    static let badgeSurface = Color(nsColor: .controlBackgroundColor)
+    static let inlineCode = Color.orange
+    static let inlineCodeSurface = Color(nsColor: .secondarySystemFill)
+    static let checked = Color.green
 
     /// Code and tables sit one point under the prose — the same step the
     /// session card uses for its secondary lines (approval summary, hints).
@@ -311,34 +323,52 @@ enum IslandMarkdownStyle {
 enum IslandMarkdownInline {
     private static let cacheLimit = 256
     private static var textCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
+    private static var mutedTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var truncatingTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var previewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
+    private static var mutedPreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var singleLinePreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
+    private static var mutedSingleLinePreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
 
     /// Wrapping text (paragraphs, headings, list items).
-    static func text(_ source: String) -> AttributedString {
-        textCache.value(for: source) {
-            styled(ChatMessageTextFormatter.inlineSpans(source), truncates: false)
+    static func text(_ source: String, muted: Bool = false) -> AttributedString {
+        if muted {
+            return mutedTextCache.value(for: source) {
+                styled(ChatMessageTextFormatter.inlineSpans(source), truncates: false, muted: true)
+            }
+        }
+        return textCache.value(for: source) {
+            styled(ChatMessageTextFormatter.inlineSpans(source), truncates: false, muted: false)
         }
     }
 
     /// Single-line text that may be cut with an ellipsis (table cells).
     static func truncatingText(_ source: String) -> AttributedString {
         truncatingTextCache.value(for: source) {
-            styled(ChatMessageTextFormatter.inlineSpans(source), truncates: true)
+            styled(ChatMessageTextFormatter.inlineSpans(source), truncates: true, muted: false)
         }
     }
 
     /// Keyed by the head a preview is built from, not the whole reply.
-    static func preview(_ source: String, singleLine: Bool) -> AttributedString {
+    static func preview(_ source: String, singleLine: Bool, muted: Bool = false) -> AttributedString {
         let head = MarkdownPreviewText.previewSource(source)
         if singleLine {
+            if muted {
+                return mutedSingleLinePreviewCache.value(for: head) {
+                    styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: true), truncates: true, muted: true)
+                }
+            }
             return singleLinePreviewCache.value(for: head) {
-                styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: true), truncates: true)
+                styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: true), truncates: true, muted: false)
+            }
+        }
+        if muted {
+            return mutedPreviewCache.value(for: head) {
+                styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: false), truncates: true, muted: true)
             }
         }
         return previewCache.value(for: head) {
-            styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: false), truncates: true)
+            styled(ChatMessageTextFormatter.markdownPreview(head, singleLine: false), truncates: true, muted: false)
         }
     }
 
@@ -348,13 +378,13 @@ enum IslandMarkdownInline {
     /// Text that truncates gets the colour but no background: SwiftUI paints
     /// the backgrounds of the runs it cut off onto the "…", leaving a grey
     /// block at the end of the line.
-    static func styled(_ text: AttributedString, truncates: Bool) -> AttributedString {
+    static func styled(_ text: AttributedString, truncates: Bool, muted: Bool = false) -> AttributedString {
         var result = text
         let codeRanges = result.runs
             .filter { $0.inlinePresentationIntent?.contains(.code) == true }
             .map(\.range)
         for range in codeRanges {
-            result[range].swiftUI.foregroundColor = IslandMarkdownStyle.inlineCode
+            result[range].swiftUI.foregroundColor = muted ? IslandMarkdownStyle.muted : IslandMarkdownStyle.inlineCode
             if !truncates {
                 result[range].swiftUI.backgroundColor = IslandMarkdownStyle.inlineCodeSurface
             }
@@ -385,6 +415,7 @@ private struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let fontSize: CGFloat
     let listDepth: Int
+    @Environment(\.islandMarkdownMuted) private var isMuted
 
     var body: some View {
         switch block {
@@ -392,17 +423,17 @@ private struct MarkdownBlockView: View {
             // A lone "#" mid-stream; its text arrives with the next chunk.
             EmptyView()
         case .heading(let level, let text):
-            Text(IslandMarkdownInline.text(text))
+            Text(IslandMarkdownInline.text(text, muted: isMuted))
                 .font(IslandMarkdownStyle.font(IslandMarkdownStyle.headingSize(level, base: fontSize), weight: .bold))
-                .foregroundStyle(IslandMarkdownStyle.strong)
+                .foregroundStyle(isMuted ? IslandMarkdownStyle.muted : IslandMarkdownStyle.strong)
                 .fixedSize(horizontal: false, vertical: true)
         case .paragraph(let text):
             // Pinned to its full height: the scroll views of neighbouring code
             // blocks and tables are vertically flexible and would otherwise
             // take the space and truncate the prose.
-            Text(IslandMarkdownInline.text(text))
+            Text(IslandMarkdownInline.text(text, muted: isMuted))
                 .font(IslandMarkdownStyle.font(fontSize))
-                .foregroundStyle(IslandMarkdownStyle.body)
+                .foregroundStyle(isMuted ? IslandMarkdownStyle.muted : IslandMarkdownStyle.body)
                 .fixedSize(horizontal: false, vertical: true)
         case .list(let list):
             MarkdownListView(list: list, fontSize: fontSize, depth: listDepth)
@@ -412,7 +443,7 @@ private struct MarkdownBlockView: View {
             MarkdownTableView(table: table, fontSize: fontSize)
         case .quote(let blocks):
             MarkdownBlocksView(blocks: blocks, fontSize: fontSize, listDepth: listDepth)
-                .opacity(0.72)
+                .environment(\.islandMarkdownMuted, true)
                 .padding(.leading, 9)
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1)

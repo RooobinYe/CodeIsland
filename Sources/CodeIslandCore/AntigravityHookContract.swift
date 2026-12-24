@@ -44,4 +44,41 @@ public enum AntigravityHookContract {
     public static func hookStdout(source: String?, eventName: String?) -> String? {
         isAntigravityPreToolUse(source: source, eventName: eventName) ? deferToNativePermission : nil
     }
+
+    /// Whether a `Stop` hook is only the main agent yielding its turn while
+    /// finite background work (async `run_command`, subagent, timer) is still
+    /// running.
+    ///
+    /// Google Antigravity uses reactive wakeup: when a command moves to the
+    /// background, the main agent ends its turn and emits `Stop` with
+    /// `"fullyIdle": false`, then wakes back up once the task finishes.
+    /// Long-lived `IsDaemon: true` tasks still emit `"fullyIdle": true`, so
+    /// daemons settle normally instead of pinning the session open.
+    public static func isPendingBackgroundTaskStop(_ event: HookEvent) -> Bool {
+        let normalized = EventNormalizer.normalize(event.eventName)
+        guard normalized == "Stop" else { return false }
+        guard EventSoundRouting.soundEvent(
+            rawEventName: event.eventName,
+            normalizedEventName: normalized
+        ) != EventSoundRouting.turnFailed else { return false }
+        guard (event.rawJSON["fullyIdle"] as? Bool) == false else { return false }
+
+        let stopReason = (event.rawJSON["stop_reason"] as? String ?? "").lowercased()
+        if stopReason == "user" || stopReason == "interrupted" { return false }
+
+        let terminationReason = (event.rawJSON["terminationReason"] as? String ?? "").lowercased()
+        switch terminationReason {
+        case "user", "interrupted", "cancelled", "canceled", "error":
+            return false
+        default:
+            break
+        }
+
+        if let error = event.rawJSON["error"] as? String,
+           !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+
+        return true
+    }
 }

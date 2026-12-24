@@ -1386,6 +1386,8 @@ public func reduceEvent(
         let hasActiveSubagents = sessions[sessionId]?.subagents.values.contains {
             $0.status != .idle
         } == true
+        let hasPendingBackgroundTasks = !wasInterrupted
+            && AntigravityHookContract.isPendingBackgroundTaskStop(event)
         // Separate-mode Cursor Tasks have no agent_id, so merge later must see
         // this id as closed — otherwise a still-live IDE `_ppid` resuscitates them.
         // Only self-tombstone foldable Task cards (transcript parent ≠ session id),
@@ -1424,7 +1426,8 @@ public func reduceEvent(
             if !alreadyShown {
                 sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: msg))
             }
-        } else if sessions[sessionId]?.lastAssistantMessage == nil,
+        } else if !hasPendingBackgroundTasks,
+                  sessions[sessionId]?.lastAssistantMessage == nil,
                   sessions[sessionId]?.recentMessages.last?.isUser == true {
             // No reply content from hook (e.g. CodeBuddy) -- add placeholder
             sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: replyCompletePlaceholder))
@@ -1448,6 +1451,17 @@ public func reduceEvent(
                 }
             }
             // Do not latch `interrupted` onto a still-active parent+Task card.
+        } else if hasPendingBackgroundTasks {
+            // Antigravity main agent yielded its turn while non-daemon
+            // background tasks are still running (fullyIdle == false). Stay in
+            // bare .processing (THINKING) with no synthetic tool chip so the
+            // card stays visually steady and remains covered by AppState's
+            // silentThinkingTimeout safety net.
+            if !isWaiting {
+                sessions[sessionId]?.status = .processing
+                sessions[sessionId]?.currentTool = nil
+                sessions[sessionId]?.toolDescription = nil
+            }
         } else {
             sessions[sessionId]?.interrupted = wasInterrupted
             sessions[sessionId]?.status = .idle
@@ -1639,14 +1653,18 @@ public func reduceEvent(
 
     // Trigger sound for this event. A single failed tool stays silent; only a
     // turn that died (StopFailure) rings the error sound. See EventSoundRouting.
-    // A Hermes gateway chat's start, prompt and turn end stay silent.
+    // A Hermes gateway chat's start, prompt and turn end stay silent, and an
+    // Antigravity Stop with fullyIdle == false is only yielding for background
+    // tasks rather than completing the turn.
+    let suppressesStopCompletion = AntigravityHookContract.isPendingBackgroundTaskStop(event)
     if let sound = EventSoundRouting.soundEvent(rawEventName: event.eventName, normalizedEventName: eventName),
-       !HermesHookPayload.isQuiet(event) {
+       !HermesHookPayload.isQuiet(event),
+       !suppressesStopCompletion {
         effects.append(.playSound(sound))
     }
 
     // Switch display to the session that just had activity
-    if eventName == "Stop" {
+    if eventName == "Stop", !suppressesStopCompletion {
         // Stop event: keep activeSessionId on completed session (set by enqueueCompletion)
     } else if sessions[sessionId]?.status != .idle {
         effects.append(.setActiveSession(sessionId: sessionId))

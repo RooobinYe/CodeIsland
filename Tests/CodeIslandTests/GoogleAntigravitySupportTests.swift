@@ -226,6 +226,94 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         XCTAssertEqual(sessions["agy-preinv"]?.recentMessages.filter(\.isUser).map(\.text), ["First question", "Second question"])
     }
 
+    /// Antigravity fires `Stop` with `"fullyIdle": false` when the main agent
+    /// yields its turn to wait for a non-daemon background task (such as a slow
+    /// `run_command` or async subagent). Keep the card in bare `.processing`
+    /// (THINKING) with no completion card, sound, or placeholder reply until
+    /// the real `"fullyIdle": true` Stop arrives.
+    func testAntigravityStopWithFullyIdleFalseStaysThinkingUntilFullyIdleTrue() throws {
+        var sessions: [String: SessionSnapshot] = [:]
+        let sid = "agy-bg-task"
+
+        let preInv = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PreInvocation",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "invocationNum": 0,
+            "lastUserInput": "Run tests and build",
+        ])))
+        _ = reduceEvent(sessions: &sessions, event: preInv, maxHistory: 10)
+        XCTAssertEqual(sessions[sid]?.status, .processing)
+
+        // Main agent yields while background command is still running.
+        let yieldingStop = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "Stop",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])))
+        let yieldEffects = reduceEvent(sessions: &sessions, event: yieldingStop, maxHistory: 10)
+        XCTAssertEqual(sessions[sid]?.status, .processing)
+        XCTAssertNil(sessions[sid]?.currentTool)
+        XCTAssertNil(sessions[sid]?.toolDescription)
+        XCTAssertEqual(sessions[sid]?.interrupted, false)
+        XCTAssertFalse(yieldEffects.contains(.enqueueCompletion(sessionId: sid)))
+        XCTAssertFalse(yieldEffects.contains(.playSound("Stop")))
+        XCTAssertEqual(sessions[sid]?.recentMessages.count, 1, "Must not append a premature Reply complete placeholder")
+
+        // Background command finishes and wakes the main agent.
+        let postTool = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PostToolUse",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "toolCall": ["name": "run_command", "args": ["CommandLine": "swift test"]],
+        ])))
+        _ = reduceEvent(sessions: &sessions, event: postTool, maxHistory: 10)
+        XCTAssertEqual(sessions[sid]?.status, .processing)
+
+        // Final Stop once all finite background tasks finish (or only daemons remain).
+        let finalStop = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "Stop",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])))
+        let finalEffects = reduceEvent(sessions: &sessions, event: finalStop, maxHistory: 10)
+        XCTAssertEqual(sessions[sid]?.status, .idle)
+        XCTAssertTrue(finalEffects.contains(.enqueueCompletion(sessionId: sid)))
+        XCTAssertTrue(finalEffects.contains(.playSound("Stop")))
+    }
+
+    func testAntigravityStopWithFullyIdleFalseAndErrorStillSettles() throws {
+        var sessions: [String: SessionSnapshot] = [:]
+        let sid = "agy-bg-err"
+
+        let preInv = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PreInvocation",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "invocationNum": 0,
+            "lastUserInput": "Run tests",
+        ])))
+        _ = reduceEvent(sessions: &sessions, event: preInv, maxHistory: 10)
+
+        let errorStop = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "Stop",
+            "_source": "google-antigravity",
+            "session_id": sid,
+            "fullyIdle": false,
+            "terminationReason": "error",
+            "error": "upstream timeout",
+        ])))
+        let effects = reduceEvent(sessions: &sessions, event: errorStop, maxHistory: 10)
+        XCTAssertEqual(sessions[sid]?.status, .idle)
+        XCTAssertTrue(effects.contains(.enqueueCompletion(sessionId: sid)))
+    }
+
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read
     /// as "needs repair" so verifyAndRepair rewrites it — `containsOurHook`
     /// accepts both shapes, so without the shape check it looked healthy forever.

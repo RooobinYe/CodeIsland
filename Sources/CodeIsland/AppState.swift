@@ -1516,6 +1516,7 @@ final class AppState {
                     subagentStatus: .processing,
                     keepSubagentTool: nil,
                     idleParentWhenNoAgent: normalizedEventName == "Stop"
+                        && !AntigravityHookContract.isPendingBackgroundTaskStop(event)
                 )
             }
         }

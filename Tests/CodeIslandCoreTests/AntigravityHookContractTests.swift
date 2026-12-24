@@ -45,4 +45,65 @@ final class AntigravityHookContractTests: XCTestCase {
         XCTAssertNil(AntigravityHookContract.hookStdout(source: nil, eventName: "PreToolUse"))
         XCTAssertNil(AntigravityHookContract.hookStdout(source: "google-antigravity", eventName: nil))
     }
+
+    func testPendingBackgroundTaskStopDetection() throws {
+        func makeEvent(_ dict: [String: Any]) throws -> HookEvent {
+            try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: dict)))
+        }
+
+        // Non-daemon background task still running: fullyIdle == false.
+        XCTAssertTrue(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "Stop",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])))
+
+        // Fully idle (including daemon-only sessions) settles normally.
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "Stop",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+        ])))
+
+        // Omitted fullyIdle (other CLIs) settles normally.
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hook_event_name": "Stop",
+            "session_id": "claude-1",
+        ])))
+
+        // Non-Stop events never match.
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "PreInvocation",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": false,
+        ])))
+
+        // Interruptions, cancellations, and errors must not stay stuck in thinking.
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "Stop",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": false,
+            "stop_reason": "interrupted",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "Stop",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": false,
+            "terminationReason": "cancelled",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hookEventName": "Stop",
+            "conversationId": "agy-bg-1",
+            "fullyIdle": false,
+            "error": "rate limit exceeded",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.isPendingBackgroundTaskStop(try makeEvent([
+            "hook_event_name": "StopFailure",
+            "session_id": "grok-1",
+            "fullyIdle": false,
+        ])))
+    }
 }

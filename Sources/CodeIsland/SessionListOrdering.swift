@@ -82,19 +82,26 @@ enum SessionCardStatus: Equatable, CaseIterable {
 
     var label: String { L10n.shared[labelKey] }
 
-    /// Chip text and edge-rail colour. Every one reads at ≥ 4.5:1 on the
-    /// card's near-black fill. Running states stay neutral gray-white so they
-    /// never clash with warm agent mascots (e.g. Claude's terracotta) and leave
-    /// chromatic emphasis for states that need attention or failed.
+    /// Chip text and edge-rail colour using Apple's dark-mode semantic
+    /// hierarchy: active work reads at `.primary`, resting states step back to
+    /// `.secondary`, and chromatic system colours stay reserved for states
+    /// that need attention or failed.
     var color: Color {
         switch self {
-        case .needsYou: return Color(red: 1.0, green: 0.6, blue: 0.2)
-        case .working, .thinking: return .white.opacity(0.80)
-        case .done: return .white.opacity(0.62)
-        case .idle: return .white.opacity(0.55)
-        case .stopped: return Color(red: 1.0, green: 0.55, blue: 0.4)
-        case .error: return Color(red: 1.0, green: 0.38, blue: 0.42)
+        case .needsYou: return .orange
+        case .working, .thinking: return .primary
+        case .done, .idle: return .secondary
+        case .stopped: return .yellow
+        case .error: return .red
         }
+    }
+
+    var isActive: Bool {
+        self == .working || self == .thinking
+    }
+
+    var isResting: Bool {
+        self == .done || self == .idle
     }
 
     /// Only states that interrupt or need attention draw a leading edge rail;
@@ -191,8 +198,8 @@ extension AppState {
 enum CompactSessionRowMetrics {
     /// Height of one collapsed row.
     static let rowHeight: CGFloat = 34
-    /// Gap between rows.
-    static let spacing: CGFloat = 3
+    /// Gap between compact rows (none — proximity + hover pill separate rows).
+    static let spacing: CGFloat = 0
 
     /// Longest reply excerpt a row's tooltip carries; the completion card is
     /// where a whole reply is read.
